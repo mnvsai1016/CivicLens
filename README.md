@@ -239,7 +239,7 @@ The interface is built around a warm, civic-tech design system:
 
 1. **Clone the Repository**:
    ```bash
-   git clone https://github.com/Sreekar-2612/CivicLens.git
+   git clone https://github.com/mnvsai1016/CivicLens.git
    cd CivicLens
    ```
 
@@ -249,10 +249,10 @@ The interface is built around a warm, civic-tech design system:
    ```
 
 3. **Configure Environment Variables**:
-   Create a `.env` file in the root directory:
+   Copy `.env.example` to `.env.local` and enter the URL and public key for your own Supabase project.
    ```env
-   VITE_SUPABASE_URL=https://xrpqgszwigdrcwbkpdtt.supabase.co
-   VITE_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+   VITE_SUPABASE_URL=https://your-project-id.supabase.co
+   VITE_SUPABASE_ANON_KEY=your-public-anon-key-here
    ```
 
 4. **Start the Development Server**:
@@ -260,6 +260,18 @@ The interface is built around a warm, civic-tech design system:
    npm run dev
    ```
    Open `http://localhost:5173` in your browser.
+
+### Supabase backend setup
+
+Create a Supabase project for this copy. From this checkout, use the project reference shown in your Supabase dashboard to apply the schema, load synthetic demo data, and deploy the Edge Functions.
+
+```bash
+npm run supabase:login -- --agent no
+npm run supabase -- db push --project-ref YOUR_PROJECT_REF --include-seed
+npm run supabase -- functions deploy --project-ref YOUR_PROJECT_REF --use-api
+```
+
+The app uses Google sign-in. Enable Google in your project's Auth providers and configure the frontend URL in the Auth redirect settings. Accounts start with the resident role. After the intended administrator first signs in, use the SQL Editor in your own project to assign `admin` to that account's profile by its user ID.
 
 ---
 

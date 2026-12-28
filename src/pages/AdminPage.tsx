@@ -803,7 +803,7 @@ export function AdminPage() {
                     {dbStatus.connected ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <AlertTriangle className="w-4 h-4 text-rose-600" />}
                     <span>{dbStatus.connected ? 'Remote Supabase Database Active & Synced' : 'Database Connection Warning'}</span>
                   </div>
-                  <div>Endpoint: <code>https://xrpqgszwigdrcwbkpdtt.supabase.co</code></div>
+                  <div>Endpoint: <code>{import.meta.env.VITE_SUPABASE_URL || 'Unconfigured'}</code></div>
                   {dbStatus.errorMessage && <div className="mt-1 font-mono">{dbStatus.errorMessage}</div>}
                 </div>
               )}

@@ -8,7 +8,7 @@ const serviceKey = () => Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || ''
 // Public endpoints use the caller's JWT and database RLS.
 export function getSupabaseClient(req: Request) {
   if (!url() || !anonKey()) throw new Error('Supabase is not configured')
-  const authorization = req?.headers.get('Authorization')
+  const authorization = hasUserToken(req) ? req.headers.get('Authorization') : null
   return createClient(url(), anonKey(), {
     global: { headers: authorization ? { Authorization: authorization } : {} },
   })
