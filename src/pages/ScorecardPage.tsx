@@ -7,6 +7,8 @@ import {
 } from 'lucide-react'
 import { dataRepository } from '../services/dataRepository'
 import { ErrorState, LoadingState, EmptyState } from '../components/ui/SharedStates'
+import { DemoDataNotice } from '../components/ui/DemoDataNotice'
+import { projectDeliveryMetrics } from '../services/projectDeliveryMetrics'
 import type { Department, Project, Report, CoordinationAlert } from '../types'
 
 interface DeptScorecard {
@@ -15,12 +17,12 @@ interface DeptScorecard {
   activeProjects: number
   completedProjects: number
   delayedProjects: number
-  onTimeRate: number
+  delivery: ReturnType<typeof projectDeliveryMetrics>
   avgDelayDays: number
   conflictScore: number
   totalReports: number
   resolvedReports: number
-  grade: 'A+' | 'A' | 'B' | 'C' | 'D'
+  grade: 'A+' | 'A' | 'B' | 'C' | 'D' | null
   projects: Project[]
   reports: Report[]
   alerts: CoordinationAlert[]
@@ -45,6 +47,12 @@ interface WardScorecard {
   budget: number
   disruptionIndex: number
   projects: Project[]
+}
+
+function onTimeLabel(delivery: ReturnType<typeof projectDeliveryMetrics>) {
+  if (!delivery.completed) return 'No completed projects yet'
+  if (delivery.onTimeRate === null) return 'Completion dates unavailable'
+  return `${delivery.onTimeRate}% (${delivery.completedOnTime} of ${delivery.datedCompletions} with dates)`
 }
 
 export function ScorecardPage() {
@@ -80,7 +88,7 @@ export function ScorecardPage() {
     const active = deptProjects.filter(p => p.status === 'in_progress' || p.status === 'planned').length
     const delayed = deptProjects.filter(p => p.status === 'delayed' || p.confidenceIndicator === 'delayed').length
 
-    const onTimeRate = total > 0 ? Math.round(((total - delayed) / total) * 100) : 0
+    const delivery = projectDeliveryMetrics(deptProjects)
 
     const deptProjectIds = new Set(deptProjects.map(p => p.id))
     const deptAlerts = alerts.filter(a => deptProjectIds.has(a.projectAId) || deptProjectIds.has(a.projectBId))
@@ -93,12 +101,14 @@ export function ScorecardPage() {
       .filter(Number.isFinite)
     const avgDelayDays = delays.length ? Math.round(delays.reduce((sum, days) => sum + days, 0) / delays.length) : 0
 
-    let grade: 'A+' | 'A' | 'B' | 'C' | 'D' = 'B'
-    if (onTimeRate >= 90 && deptAlerts.length <= 1) grade = 'A+'
-    else if (onTimeRate >= 75) grade = 'A'
-    else if (onTimeRate >= 60) grade = 'B'
-    else if (onTimeRate >= 45) grade = 'C'
-    else grade = 'D'
+    let grade: DeptScorecard['grade'] = null
+    if (delivery.onTrackRate !== null) {
+      if (delivery.onTrackRate >= 90 && deptAlerts.length <= 1) grade = 'A+'
+      else if (delivery.onTrackRate >= 75) grade = 'A'
+      else if (delivery.onTrackRate >= 60) grade = 'B'
+      else if (delivery.onTrackRate >= 45) grade = 'C'
+      else grade = 'D'
+    }
 
     return {
       department: dept,
@@ -106,7 +116,7 @@ export function ScorecardPage() {
       activeProjects: active,
       completedProjects: completed,
       delayedProjects: delayed,
-      onTimeRate,
+      delivery,
       avgDelayDays,
       conflictScore,
       totalReports: deptReports.length,
@@ -116,7 +126,8 @@ export function ScorecardPage() {
       reports: deptReports,
       alerts: deptAlerts,
     }
-  }).filter(card => card.totalProjects > 0).sort((a, b) => b.onTimeRate - a.onTimeRate)
+  }).filter(card => card.totalProjects > 0).sort((a, b) => (b.delivery.onTrackRate ?? -1) - (a.delivery.onTrackRate ?? -1))
+  const overallDelivery = projectDeliveryMetrics(projects)
 
   // Calculate contractor transparency metrics from live projects
   const contractorMap = new Map<string, Project[]>()
@@ -184,18 +195,19 @@ export function ScorecardPage() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+      <DemoDataNotice projects={projects} />
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#E3EAF2] pb-6">
         <div>
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[#f1f3d8] text-[#021217] border border-[#e2c09c] mb-2 shadow-2xs">
             <Award className="w-3.5 h-3.5 text-[#088c2e]" />
-            <span>Civic Performance &amp; Accountability · Live Database Engine</span>
+            <span>Civic Performance &amp; Accountability</span>
           </div>
           <h1 className="font-['Plus_Jakarta_Sans'] text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-[#021217]">
             Municipal Agency Scorecards
           </h1>
           <p className="text-[#536267] text-xs sm:text-sm mt-1 max-w-2xl leading-relaxed">
-            Data-driven delivery grades measuring on-time completion rates, repeat digging penalties, and contractor accountability calculated directly from active database records.
+            Currently on track counts open work marked on track. Completed on time compares recorded completion dates with the original deadlines.
           </p>
         </div>
 
@@ -206,9 +218,9 @@ export function ScorecardPage() {
             <div className="font-['Plus_Jakarta_Sans'] text-xl sm:text-2xl font-extrabold text-[#021217]">{departments.length}</div>
           </div>
           <div className="border-x border-[#E3EAF2] px-3">
-            <div className="text-[10px] text-[#536267] font-bold uppercase tracking-wider">Avg On-Time</div>
-            <div className="font-['Plus_Jakarta_Sans'] text-xl sm:text-2xl font-extrabold text-[#088c2e]">
-              {deptScorecards.length > 0 ? Math.round(deptScorecards.reduce((acc, s) => acc + s.onTimeRate, 0) / deptScorecards.length) : 0}%
+            <div className="text-[10px] text-[#536267] font-bold uppercase tracking-wider">Completed on time</div>
+            <div className="text-sm font-extrabold text-[#021217]">
+              {onTimeLabel(overallDelivery)}
             </div>
           </div>
           <div>
@@ -280,24 +292,29 @@ export function ScorecardPage() {
                         {sc.department.name}
                       </h3>
                     </div>
-                    <span className={`px-2.5 py-0.5 rounded-lg border text-base font-black shadow-2xs ${gradeStyles[sc.grade]}`}>
+                    {sc.grade && <span className={`px-2.5 py-0.5 rounded-lg border text-base font-black shadow-2xs ${gradeStyles[sc.grade]}`}>
                       {sc.grade}
-                    </span>
+                    </span>}
                   </div>
 
-                  {/* Progress bar: On-time rate */}
                   <div className="mt-3.5">
                     <div className="flex justify-between text-xs mb-1">
-                      <span className="text-[#64748B] font-medium text-[11px]">On-Time Execution Rate</span>
-                      <span className="font-extrabold text-[#021217] text-[11px]">{sc.onTimeRate}%</span>
+                      <span className="text-[#64748B] font-medium text-[11px]">Currently on track</span>
+                      <span className="font-extrabold text-[#021217] text-[11px]">
+                        {sc.delivery.onTrackRate === null ? 'No open projects' : `${sc.delivery.onTrackRate}% (${sc.delivery.onTrack} of ${sc.delivery.open})`}
+                      </span>
                     </div>
-                    <div className="w-full h-2 bg-[#E2E8F0] rounded-full overflow-hidden">
+                    {sc.delivery.onTrackRate !== null && <div className="w-full h-2 bg-[#E2E8F0] rounded-full overflow-hidden">
                       <div
                         className={`h-full transition-all rounded-full ${
-                          sc.onTimeRate >= 80 ? 'bg-[#12B5A6]' : sc.onTimeRate >= 60 ? 'bg-[#FFB020]' : 'bg-[#FF5A5F]'
+                          sc.delivery.onTrackRate >= 80 ? 'bg-[#12B5A6]' : sc.delivery.onTrackRate >= 60 ? 'bg-[#FFB020]' : 'bg-[#FF5A5F]'
                         }`}
-                        style={{ width: `${sc.onTimeRate}%` }}
+                        style={{ width: `${sc.delivery.onTrackRate}%` }}
                       />
+                    </div>}
+                    <div className="mt-2 flex justify-between gap-2 text-[11px]">
+                      <span className="text-[#64748B]">Completed on time</span>
+                      <span className="font-bold">{onTimeLabel(sc.delivery)}</span>
                     </div>
                   </div>
 
@@ -439,7 +456,7 @@ export function ScorecardPage() {
                   Comparative Agency Delivery Benchmarks
                 </h3>
                 <p className="text-[11px] text-[#536267] mt-0.5">
-                  Inter-departmental performance index against municipal completion targets (Live Supabase Registry)
+                  Current grades reflect the share of open work on track and the number of clash alerts.
                 </p>
               </div>
             </div>
@@ -449,7 +466,8 @@ export function ScorecardPage() {
                   <tr>
                     <th className="px-5 py-3">Department</th>
                     <th className="px-3 py-3">Grade</th>
-                    <th className="px-3 py-3">On-Time %</th>
+                    <th className="px-3 py-3">Currently on track</th>
+                    <th className="px-3 py-3">Completed on time</th>
                     <th className="px-3 py-3">Active Works</th>
                     <th className="px-3 py-3">Delayed</th>
                     <th className="px-3 py-3">Citizen Reports</th>
@@ -467,13 +485,14 @@ export function ScorecardPage() {
                         <span className="group-hover:text-[#088c2e] transition-colors">{sc.department.name}</span>
                       </td>
                       <td className="px-3 py-3.5">
-                        <span className={`px-2 py-0.5 rounded text-[11px] font-extrabold border ${gradeStyles[sc.grade]}`}>
+                        {sc.grade ? <span className={`px-2 py-0.5 rounded text-[11px] font-extrabold border ${gradeStyles[sc.grade]}`}>
                           {sc.grade}
-                        </span>
+                        </span> : '—'}
                       </td>
                       <td className="px-3 py-3.5 font-extrabold text-[#021217]">
-                        {sc.onTimeRate}%
+                        {sc.delivery.onTrackRate === null ? 'No open projects' : `${sc.delivery.onTrack} of ${sc.delivery.open} (${sc.delivery.onTrackRate}%)`}
                       </td>
+                      <td className="px-3 py-3 text-[#536267]">{onTimeLabel(sc.delivery)}</td>
                       <td className="px-3 py-3.5 text-[#536267] font-semibold">
                         {sc.activeProjects}
                       </td>

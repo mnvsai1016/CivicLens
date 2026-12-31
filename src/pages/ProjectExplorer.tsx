@@ -14,6 +14,7 @@ import { PROJECT_STATUS_LABELS, PROJECT_CATEGORY_LABELS } from '../types'
 import { ProjectCard } from '../components/ui/ProjectCard'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/SharedStates'
+import { DemoDataNotice } from '../components/ui/DemoDataNotice'
 import { ProjectMap } from '../components/map/ProjectMap'
 import { geocodeCity } from '../config/regionConfig'
 
@@ -167,6 +168,7 @@ export function ProjectExplorer() {
       {/* Page Header */}
       <div className="bg-white/95 backdrop-blur-md border-b border-slate-200/80">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+          <DemoDataNotice projects={allProjects} />
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
               <div className="flex items-center gap-2">

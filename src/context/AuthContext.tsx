@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react'
 import { supabase, isSupabaseConfigured } from '../services/supabaseClient'
+import { reportDraftEvent, type ReportDraftEvent } from '../services/reportDraft'
 import type { UserRole } from '../types'
 
 export interface AuthUser {
@@ -94,6 +95,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAuthError(null)
     if (!supabase) { setAuthError('Google sign-in requires a configured Supabase connection.'); return }
     try {
+      // The report form can save its draft before OAuth leaves the app.
+      const preparations: Promise<void>[] = []
+      window.dispatchEvent(new CustomEvent(reportDraftEvent, {
+        detail: { waitUntil: (task: Promise<void>) => preparations.push(task) },
+      }) as ReportDraftEvent)
+      await Promise.all(preparations)
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google', options: { redirectTo: `${window.location.origin}/` },
       })

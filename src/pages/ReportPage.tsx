@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import { dataRepository } from '../services/dataRepository'
 import { uploadEvidenceFile } from '../services/storageService'
+import { clearReportDraft, pendingReportDraft, reportDraftEvent, restoreReportDraft, saveReportDraft, type ReportDraftEvent } from '../services/reportDraft'
 import { useAuth } from '../context/AuthContext'
 import type { Project, ReportCategory } from '../types'
 import { REPORT_CATEGORY_LABELS } from '../types'
@@ -41,16 +42,74 @@ export function ReportPage() {
   const [submitError, setSubmitError] = useState('')
   const [reporterName, setReporterName] = useState('')
   const [reporterContact, setReporterContact] = useState('')
-  const [isAnonymous, setIsAnonymous] = useState(false)
+  const [hideContactDetails, setHideContactDetails] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [submittedReport, setSubmittedReport] = useState<{ id: string; referenceId: string } | null>(null)
   const [copied, setCopied] = useState(false)
+  const [draftId] = useState(pendingReportDraft)
+  const [restoringDraft, setRestoringDraft] = useState(Boolean(draftId))
 
   useEffect(() => {
+    if (!draftId) return
+    let active = true
+    void restoreReportDraft(draftId).then(draft => {
+      if (!active) return
+      if (draft) {
+        setSelectedProjectId(draft.selectedProjectId)
+        setCategory(draft.category)
+        setTitle(draft.title)
+        setDescription(draft.description)
+        setRoad(draft.road)
+        setLocationDescription(draft.locationDescription)
+        setLat(draft.lat)
+        setLng(draft.lng)
+        setReporterName(draft.reporterName)
+        setReporterContact(draft.reporterContact)
+        setHideContactDetails(draft.hideContactDetails)
+        setPhotoFile(draft.photo)
+      } else {
+        setSubmitError('Your saved draft has expired. Start a new report.')
+      }
+    }).catch(() => {
+      if (active) setSubmitError('The browser could not restore your draft. Review the form before submitting.')
+    }).finally(() => {
+      if (!active) return
+      setRestoringDraft(false)
+      void clearReportDraft(draftId).catch(() => {})
+    })
+    return () => { active = false }
+  }, [draftId])
+
+  useEffect(() => {
+    if (!photoFile) { setPhotoPreview(null); return }
+    const url = URL.createObjectURL(photoFile)
+    setPhotoPreview(url)
+    return () => { URL.revokeObjectURL(url) }
+  }, [photoFile])
+
+  useEffect(() => {
+    const prepareSignIn = (event: Event) => {
+      if (restoringDraft || submittedReport) return
+      const { waitUntil } = (event as ReportDraftEvent).detail
+      waitUntil(saveReportDraft({ selectedProjectId, category, title, description, road, locationDescription, lat, lng,
+        reporterName, reporterContact, hideContactDetails, photo: photoFile }).catch(() => {
+        const message = 'Your browser could not save the draft for sign-in. Keep this page open to avoid losing your work.'
+        setSubmitError(message)
+        throw new Error(message)
+      }))
+    }
+    window.addEventListener(reportDraftEvent, prepareSignIn)
+    return () => { window.removeEventListener(reportDraftEvent, prepareSignIn) }
+  }, [restoringDraft, submittedReport, selectedProjectId, category, title, description, road, locationDescription, lat, lng,
+    reporterName, reporterContact, hideContactDetails, photoFile])
+
+  useEffect(() => {
+    let active = true
     async function loadProjects() {
       const p = await dataRepository.getProjects()
+      if (!active) return
       setProjects(p)
-      if (initialProjectId) {
+      if (initialProjectId && !draftId) {
         const found = p.find(item => item.id === initialProjectId)
         if (found) {
           setSelectedProjectId(found.id)
@@ -62,8 +121,11 @@ export function ReportPage() {
         }
       }
     }
-    loadProjects()
-  }, [initialProjectId])
+    void loadProjects().catch(() => {
+      if (active) setSubmitError('Projects could not be loaded. Refresh the page to try again.')
+    })
+    return () => { active = false }
+  }, [initialProjectId, draftId])
 
   const handleProjectSelect = (projId: string) => {
     setSelectedProjectId(projId)
@@ -81,14 +143,7 @@ export function ReportPage() {
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
-    if (file) {
-      setPhotoFile(file)
-      const reader = new FileReader()
-      reader.onloadend = () => {
-        setPhotoPreview(reader.result as string)
-      }
-      reader.readAsDataURL(file)
-    }
+    if (file) setPhotoFile(file)
   }
 
   const { user, signInWithGoogle } = useAuth()
@@ -121,8 +176,8 @@ export function ReportPage() {
         locationDescription: locationDescription.trim() || road || 'Public Right-of-Way',
         photoUrl: evidencePath,
         evidenceUrl: evidencePath,
-        reporterName: isAnonymous ? 'Anonymous Resident' : (user?.displayName || reporterName.trim() || 'Authenticated Resident'),
-        reporterContact: isAnonymous ? undefined : (user?.email || reporterContact.trim() || undefined),
+        reporterName: hideContactDetails ? 'Anonymous Resident' : (user?.displayName || reporterName.trim() || 'Authenticated Resident'),
+        reporterContact: hideContactDetails ? undefined : (user?.email || reporterContact.trim() || undefined),
       })
       setSubmittedReport({ id: newReport.id, referenceId: newReport.referenceId })
       window.dispatchEvent(new CustomEvent('civic-data-updated'))
@@ -141,6 +196,8 @@ export function ReportPage() {
       setTimeout(() => setCopied(false), 2000)
     }
   }
+
+  if (restoringDraft) return <p role="status" className="p-6 text-center">Restoring your report draft…</p>
 
   if (submittedReport) {
     return (
@@ -440,24 +497,26 @@ export function ReportPage() {
           <div className="p-3.5 bg-[var(--teal-soft)] border border-[var(--teal)]/30 rounded-xl flex items-start gap-3">
             <ShieldCheck className="w-5 h-5 text-[var(--teal)] shrink-0 mt-0.5" />
             <div className="text-xs text-[var(--teal)] font-medium">
-              <span className="font-bold">Contact privacy:</span> Your name and contact details are available to authorized municipal staff handling the report. They are not shown in the public report feed.
+              The public map can show the issue location, and the tracker shows its category and status. Name and contact details you include in the report are shared with authorized staff.
             </div>
           </div>
 
           <div className="flex items-center gap-2">
             <input
               type="checkbox"
-              id="anonymous"
-              checked={isAnonymous}
-              onChange={(e) => setIsAnonymous(e.target.checked)}
+              id="hide-contact-details"
+              aria-describedby="report-account-privacy"
+              checked={hideContactDetails}
+              onChange={(e) => setHideContactDetails(e.target.checked)}
               className="rounded text-[var(--primary)] focus:ring-[var(--primary)]"
             />
-            <label htmlFor="anonymous" className="text-xs font-semibold text-[var(--text)] cursor-pointer">
-              Submit 100% anonymously (No contact details collected)
+            <label htmlFor="hide-contact-details" className="text-xs font-semibold text-[var(--text)] cursor-pointer">
+              Hide my name and contact details
             </label>
           </div>
+          <p id="report-account-privacy" className="text-xs text-[var(--muted)]">CivicLens keeps this report linked to your account, even if you hide your name and contact details.</p>
 
-          {!isAnonymous && (
+          {!hideContactDetails && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-[var(--text)] mb-1">

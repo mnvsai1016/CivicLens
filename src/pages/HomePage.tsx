@@ -11,6 +11,9 @@ import { DatabaseProjectGallery } from '../components/ui/DatabaseProjectGallery'
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/SharedStates'
 import { WeightHoverText } from '../components/hero/WeightHoverText'
 import { geocodeCity } from '../config/regionConfig'
+import { useAuth } from '../context/AuthContext'
+import { pendingReportDraft } from '../services/reportDraft'
+import { DemoDataNotice } from '../components/ui/DemoDataNotice'
 
 export function HomePage() {
   const [stats, setStats] = useState<SummaryStats | null>(null)
@@ -22,6 +25,12 @@ export function HomePage() {
   const [searchQuery, setSearchQuery] = useState('')
   const [isSearching, setIsSearching] = useState(false)
   const navigate = useNavigate()
+  const { loading: authLoading } = useAuth()
+
+  useEffect(() => {
+    // OAuth still returns to the existing root callback. Let Auth restore the session first.
+    if (!authLoading && pendingReportDraft()) navigate('/report', { replace: true })
+  }, [authLoading, navigate])
 
   useEffect(() => {
     let active = true
@@ -80,9 +89,11 @@ export function HomePage() {
           <div className="inline-flex items-center gap-2 bg-white/95 text-[#021217] text-xs font-semibold px-4 py-1.5 rounded-full uppercase tracking-wider mb-6 border border-[#e2c09c] shadow-2xs backdrop-blur-xs">
             <span className="w-2 h-2 rounded-full bg-[#11e852] animate-pulse" />
             <span className="text-[11px] font-extrabold tracking-wide text-[#021217]">
-              MUNICIPAL WORKS OBSERVATORY · LIVE REGISTRY
+              PUBLIC WORKS REGISTRY
             </span>
           </div>
+
+          <div className="mx-auto max-w-xl"><DemoDataNotice projects={dbProjects} /></div>
 
           {/* Headline */}
           <h1 className="weight-hover-trigger font-['Plus_Jakarta_Sans',sans-serif] text-4xl sm:text-5xl lg:text-6xl font-extrabold leading-[1.1] text-[#021217] tracking-tight mb-5 max-w-4xl mx-auto">
@@ -192,7 +203,7 @@ export function HomePage() {
               </div>
               <div className="mt-2 flex items-baseline gap-1.5">
                 <span className="font-['Plus_Jakarta_Sans'] text-2xl sm:text-3xl font-extrabold text-[#021217] group-hover:text-[#088c2e] transition-colors">
-                  {stats.activeProjects}
+                  {dbProjects.filter(project => project.status === 'in_progress').length}
                 </span>
                 <span className="text-[11px] text-[#536267] font-medium">work orders</span>
               </div>
@@ -207,18 +218,15 @@ export function HomePage() {
                 <span className="text-[10px] font-bold text-[#536267] uppercase tracking-wider">
                   Delayed
                 </span>
-                <span className="badge delayed text-[10px] py-0 px-2 rounded-full font-bold">
-                  Overdue
-                </span>
               </div>
               <div className="mt-2 flex items-baseline gap-1.5">
                 <span className="font-['Plus_Jakarta_Sans'] text-2xl sm:text-3xl font-extrabold text-[#ff0000] group-hover:scale-105 transition-transform">
-                  {stats.delayedProjects}
+                  {dbProjects.filter(project => project.status === 'delayed').length}
                 </span>
-                <span className="text-[11px] text-[#536267] font-medium">breached</span>
+                <span className="text-[11px] text-[#536267] font-medium">work orders</span>
               </div>
               <p className="text-[10px] text-[#536267] mt-1.5 border-t border-[#e2c09c]/30 pt-1.5">
-                Past locked baseline date
+                Recorded as delayed
               </p>
             </Link>
 
@@ -236,7 +244,7 @@ export function HomePage() {
                 <span className="font-['Plus_Jakarta_Sans'] text-2xl sm:text-3xl font-extrabold text-[#ff0000] group-hover:scale-105 transition-transform">
                   {stats.potentialConflicts}
                 </span>
-                <span className="text-[11px] text-[#536267] font-medium">corridors</span>
+                <span className="text-[11px] text-[#536267] font-medium">alerts</span>
               </div>
               <p className="text-[10px] text-[#536267] mt-1.5 border-t border-[#e2c09c]/30 pt-1.5">
                 Cross-agency digging clashes
@@ -255,7 +263,7 @@ export function HomePage() {
               </div>
               <div className="mt-2 flex items-baseline gap-1.5">
                 <span className="font-['Plus_Jakarta_Sans'] text-2xl sm:text-3xl font-extrabold text-[#088c2e] group-hover:scale-105 transition-transform">
-                  {stats.completedProjects}
+                  {dbProjects.filter(project => project.status === 'completed').length}
                 </span>
                 <span className="text-[11px] text-[#536267] font-medium">completed</span>
               </div>
