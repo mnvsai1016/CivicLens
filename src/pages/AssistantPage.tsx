@@ -4,6 +4,7 @@ import {
   Sparkles, Send, Bot, User, ArrowRight
 } from 'lucide-react'
 import { dataRepository } from '../services/dataRepository'
+import { matchProjectLocation } from '../services/publicSearch'
 import { ErrorState, LoadingState } from '../components/ui/SharedStates'
 import type { Project, Department, CoordinationAlert, Report } from '../types'
 
@@ -17,7 +18,6 @@ interface Message {
 
 const INITIAL_SUGGESTIONS = [
   "Which department has the most project delays?",
-  "What excavations are active on Indiranagar 100ft Road?",
   "Show me the repeat-digging conflicts detected",
   "How many citizen grievances are currently unresolved?",
   "Who is the lowest rated contractor?",
@@ -86,22 +86,30 @@ export function AssistantPage() {
 
   const generateResponse = (prompt: string) => {
     const q = prompt.toLowerCase()
+    const location = matchProjectLocation(prompt, projects)
     let replyText = ""
     let links: { label: string; to: string }[] = []
 
-    if (q.includes('delay') || q.includes('most delay') || q.includes('behind')) {
+    const askingAboutDelays = /\b(delay(?:s|ed)?|behind)\b/.test(q)
+    if (askingAboutDelays && !location) {
       const delayed = projects.filter(p => p.status === 'delayed' || p.confidenceIndicator === 'delayed')
       replyText = `There are **${delayed.length} projects** marked delayed in the available records.\n\nExamples:\n${delayed.slice(0, 3).map(p => `• **${p.title}** on ${p.road} (${p.ward})`).join('\n') || 'No delayed projects found.'}`
       links = [
         { label: 'View Department Scorecards', to: '/scorecard' },
         { label: 'Explore All Delayed Projects', to: '/projects?status=delayed' }
       ]
-    } else if (q.includes('indiranagar') || q.includes('100ft') || q.includes('road')) {
-      const roadMatch = projects.filter(p => p.road.toLowerCase().includes('indiranagar') || p.road.toLowerCase().includes('100ft') || p.road.toLowerCase().includes('jm road'))
-      replyText = `Found **${roadMatch.length} registered public works** along this corridor.\n\nUpcoming and active works:\n${roadMatch.map(p => `• **${p.title}** (${p.category.replace('_', ' ')}) — Status: ${p.status}, Progress: ${p.progressPercent}%`).join('\n')}`
-      links = [
-        { label: 'View Corridor Digging Timeline', to: `/roads/${encodeURIComponent(roadMatch[0]?.road || 'Indiranagar 100ft Road')}` }
-      ]
+    } else if (location) {
+      const relevant = askingAboutDelays
+        ? location.projects.filter(project => project.status === 'delayed' || project.confidenceIndicator === 'delayed')
+        : location.projects
+      const visible = relevant.slice(0, 6)
+      const names = location.names.join(', ')
+      const summary = `Found **${relevant.length} ${askingAboutDelays ? 'delay-flagged' : 'published'} ${relevant.length === 1 ? 'project' : 'projects'}** ${location.kind === 'road' ? 'on' : 'in'} **${names}**.`
+      replyText = [summary, ...visible.map(project => `• **${project.title}** — ${project.road}, ${project.status.replaceAll('_', ' ')}, ${project.progressPercent}% complete`)].join('\n')
+      links = visible.map(project => ({ label: project.title, to: `/projects/${encodeURIComponent(project.id)}` }))
+      if (relevant.length > visible.length) {
+        links.push({ label: 'Explore more public projects', to: '/projects' })
+      }
     } else if (q.includes('conflict') || q.includes('repeat') || q.includes('clash')) {
       const criticalAlerts = alerts.filter(a => a.severity === 'critical' || a.severity === 'high')
       replyText = `The available records contain **${alerts.length} coordination alerts** (${criticalAlerts.length} high or critical severity). Review each alert's linked projects and dates before making a scheduling decision.`
@@ -121,6 +129,9 @@ export function AssistantPage() {
       links = [
         { label: 'View Contractor Transparency Table', to: '/scorecard' }
       ]
+    } else if (/\b(roads?|streets?|corridors?|excavations?)\b/.test(q)) {
+      replyText = 'I couldn’t match a published road or locality in that question. Try the full road name, or browse the Project Explorer.'
+      links = [{ label: 'Browse Project Explorer', to: '/projects' }]
     } else {
       replyText = `I found ${projects.length} projects, ${departments.length} departments, and ${reports.length} reports in QuickSort. Try a road name or ask about delays, alerts, or reports.`
       links = [
@@ -235,7 +246,7 @@ export function AssistantPage() {
       {/* Suggested Chips */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
         <span className="text-[#536267] font-semibold shrink-0">Try asking:</span>
-        {INITIAL_SUGGESTIONS.map((s, idx) => (
+        {(projects[0]?.road ? [`What work is happening on ${projects[0].road}?`, ...INITIAL_SUGGESTIONS] : INITIAL_SUGGESTIONS).map((s, idx) => (
           <button
             key={idx}
             type="button"

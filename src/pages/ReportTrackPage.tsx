@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react'
-import { useSearchParams, useParams, Link } from 'react-router-dom'
+import { useState, useEffect, useMemo } from 'react'
+import { useSearchParams, useParams, useNavigate, Link } from 'react-router-dom'
 import {
   Search, FileText, CheckCircle2, Clock, AlertTriangle,
   ArrowRight, Shield, MessageSquare, MapPin, ExternalLink,
@@ -7,7 +7,9 @@ import {
 } from 'lucide-react'
 import { dataRepository } from '../services/dataRepository'
 import { EvidencePhoto } from '../components/EvidencePhoto'
-import type { Report, ReportStatus } from '../types'
+import { findReportByReference, searchReports } from '../services/publicSearch'
+import { useAuth } from '../context/AuthContext'
+import type { Project, Report, ReportStatus } from '../types'
 import { REPORT_STATUS_LABELS, REPORT_CATEGORY_LABELS } from '../types'
 import { format } from 'date-fns'
 
@@ -19,63 +21,65 @@ const STATUS_STEPS: { key: ReportStatus; label: string }[] = [
 ]
 
 export function ReportTrackPage() {
-  const [searchParams, setSearchParams] = useSearchParams()
+  const [searchParams] = useSearchParams()
   const { id: routeId } = useParams<{ id?: string }>()
-  const refFromQuery = searchParams.get('ref') || ''
+  const navigate = useNavigate()
+  const { user, loading: authLoading } = useAuth()
+  const query = searchParams.get('q') || ''
+  const reference = searchParams.get('ref') || routeId || ''
+  const inputValue = query || reference
 
-  const [searchQuery, setSearchQuery] = useState(refFromQuery || routeId || '')
+  const [searchQuery, setSearchQuery] = useState(inputValue)
   const [reports, setReports] = useState<Report[]>([])
-  const [activeReport, setActiveReport] = useState<Report | null>(null)
+  const [projects, setProjects] = useState<Project[]>([])
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [projectsUnavailable, setProjectsUnavailable] = useState(false)
+  const [loadedFor, setLoadedFor] = useState<string | null>(null)
+  const identity = `${user?.id ?? 'public'}:${user?.role ?? ''}:${user?.departmentId ?? ''}`
+  const loading = authLoading || loadedFor !== identity
+
+  useEffect(() => { setSearchQuery(inputValue) }, [inputValue])
 
   useEffect(() => {
-    async function loadReports() {
-      try {
-        const all = await dataRepository.getReports()
-        setReports(all)
-        setLoadError(null)
+    if (authLoading) return
+    let active = true
+    void Promise.allSettled([dataRepository.getReports(), dataRepository.getProjects()]).then(([reportResult, projectResult]) => {
+      if (!active) return
+      setReports(reportResult.status === 'fulfilled' ? reportResult.value : [])
+      setLoadError(reportResult.status === 'rejected' ? String(reportResult.reason?.message || 'Could not load reports.') : null)
+      setProjects(projectResult.status === 'fulfilled' ? projectResult.value : [])
+      setProjectsUnavailable(projectResult.status === 'rejected')
+      setLoadedFor(identity)
+    })
+    return () => { active = false }
+  }, [authLoading, identity])
 
-        const target = refFromQuery || routeId
-        if (target) {
-          const found = all.find(
-            r => r.referenceId.toLowerCase() === target.toLowerCase() || r.id === target
-          )
-          if (found) setActiveReport(found)
-        } else if (all.length > 0) {
-          setActiveReport(all[0])
-        }
-      } catch (err) {
-        setLoadError(err instanceof Error ? err.message : 'Could not load reports.')
-      }
-    }
-    loadReports()
-  }, [refFromQuery, routeId])
+  const projectsById = useMemo(() => new Map(projects.map(project => [project.id, project])), [projects])
+  const matchingReports = useMemo(() => searchReports(reports, projectsById, query), [reports, projectsById, query])
+  const filteredReports = loading ? [] : statusFilter === 'all' ? matchingReports : matchingReports.filter(report => report.status === statusFilter)
+  const activeReport = loading ? undefined : reference
+    ? findReportByReference(filteredReports, reference)
+    : (!query || filteredReports.length === 1) ? filteredReports[0] : undefined
+  const noMatch = !loading && !loadError && (!filteredReports.length || Boolean(reference && !findReportByReference(reports, reference)))
+
+  const updateSearch = (params: URLSearchParams) => {
+    const search = params.toString()
+    navigate({ pathname: '/reports/track', search: search ? `?${search}` : '' })
+  }
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault()
-    if (!searchQuery.trim()) return
-
-    const found = reports.find(
-      r => r.referenceId.toLowerCase() === searchQuery.trim().toLowerCase() ||
-           r.id.toLowerCase() === searchQuery.trim().toLowerCase() ||
-           r.title.toLowerCase().includes(searchQuery.trim().toLowerCase())
-    )
-    if (found) {
-      setActiveReport(found)
-      setSearchParams({ ref: found.referenceId })
-    }
+    const term = searchQuery.trim()
+    setStatusFilter('all')
+    updateSearch(term ? new URLSearchParams({ q: term }) : new URLSearchParams())
   }
 
   const selectReport = (report: Report) => {
-    setActiveReport(report)
-    setSearchParams({ ref: report.referenceId })
+    const params = new URLSearchParams({ ref: report.referenceId })
+    if (query) params.set('q', query)
+    updateSearch(params)
   }
-
-  const filteredReports = reports.filter(r => {
-    if (statusFilter !== 'all' && r.status !== statusFilter) return false
-    return true
-  })
 
   const getStatusBadge = (status: ReportStatus) => {
     switch (status) {
@@ -101,7 +105,7 @@ export function ReportTrackPage() {
 
   return (
     <div className="min-h-screen bg-[var(--bg)] font-sans p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
-      {loadError && (
+      {!loading && loadError && (
         <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
           Could not load reports: {loadError}
         </div>
@@ -139,7 +143,8 @@ export function ReportTrackPage() {
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--muted)]" />
             <input
               type="text"
-              placeholder="Search by Reference ID (e.g. GRV-2026-8821), keyword, or corridor name..."
+              aria-label="Search reports"
+              placeholder="Reference ID, keyword, or public road name"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-9 pr-4 py-2.5 rounded-lg border border-[var(--border)] bg-[#F8FAFC] text-sm text-[var(--text)] placeholder-[var(--muted)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)] focus:bg-white transition-all"
@@ -152,6 +157,9 @@ export function ReportTrackPage() {
             Search
           </button>
         </form>
+        <p className="text-xs text-[var(--muted)]">
+          {projectsUnavailable ? 'Linked project locations are currently unavailable. Search by reference ID or report category.' : 'Road search includes linked public projects. Use a reference ID to find a report whose location is withheld.'}
+        </p>
       </div>
 
       {/* Main Split Grid */}
@@ -172,6 +180,8 @@ export function ReportTrackPage() {
               <option value="acknowledged">Acknowledged</option>
               <option value="in_review">In Review</option>
               <option value="resolved">Resolved</option>
+              <option value="escalated">Escalated</option>
+              <option value="dismissed">Dismissed</option>
             </select>
           </div>
 
@@ -179,36 +189,39 @@ export function ReportTrackPage() {
             {filteredReports.map(r => {
               const isSelected = activeReport?.id === r.id
               return (
-                <div
+                <button
+                  type="button"
                   key={r.id}
+                  aria-pressed={isSelected}
                   onClick={() => selectReport(r)}
-                  className={`p-4 rounded-xl border text-xs cursor-pointer transition-all ${
+                  className={`w-full text-left p-4 rounded-xl border text-xs cursor-pointer transition-all ${
                     isSelected
                       ? 'bg-white border-[var(--primary)] shadow-md ring-2 ring-[var(--primary)]/20'
                       : 'bg-white border-[var(--border)] hover:border-[var(--primary)] hover:shadow-xs'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center justify-between gap-2">
                     <span className="font-mono font-bold text-[var(--primary)]">{r.referenceId}</span>
                     <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border uppercase tracking-wider ${getStatusBadge(r.status)}`}>
                       {REPORT_STATUS_LABELS[r.status]}
                     </span>
-                  </div>
+                  </span>
 
-                  <h3 className="font-bold text-sm text-[var(--text)] font-heading mt-1.5 leading-tight">
+                  <span className="block font-bold text-sm text-[var(--text)] font-heading mt-1.5 leading-tight">
                     {r.title}
-                  </h3>
+                  </span>
 
-                  <div className="flex items-center gap-2 text-[11px] text-[var(--muted)] mt-1">
+                  <span className="flex items-center gap-2 text-[11px] text-[var(--muted)] mt-1">
                     <MapPin className="w-3 h-3 text-[var(--muted)] shrink-0" />
-                    <span className="truncate">{r.locationDescription}</span>
-                  </div>
+                    <span className="truncate">{r.locationDescription === 'Location withheld' && r.projectId && projectsById.has(r.projectId)
+                      ? `Linked project: ${projectsById.get(r.projectId)?.road}` : r.locationDescription}</span>
+                  </span>
 
-                  <div className="mt-2.5 pt-2 border-t border-[var(--border)] flex items-center justify-between text-[11px] text-[var(--muted)]">
+                  <span className="mt-2.5 pt-2 border-t border-[var(--border)] flex items-center justify-between text-[11px] text-[var(--muted)]">
                     <span>{REPORT_CATEGORY_LABELS[r.category]}</span>
                     <span>{format(new Date(r.createdAt), 'dd MMM yyyy')}</span>
-                  </div>
-                </div>
+                  </span>
+                </button>
               )
             })}
           </div>
@@ -321,8 +334,10 @@ export function ReportTrackPage() {
           ) : (
             <div className="text-center py-16 bg-white rounded-xl border border-[var(--border)] p-8">
               <FileText className="w-12 h-12 text-[var(--muted)]/40 mx-auto mb-2" />
-              <h3 className="font-bold text-[var(--text)] font-heading">Select a Grievance</h3>
-              <p className="text-xs text-[var(--muted)]">Click any reference from the left panel to inspect audit status.</p>
+              <h3 className="font-bold text-[var(--text)] font-heading" role="status">
+                {loading ? 'Loading reports…' : loadError ? 'Reports unavailable' : noMatch ? 'No reports found' : 'Select a report'}
+              </h3>
+              <p className="text-xs text-[var(--muted)]">{noMatch ? 'Try another reference, keyword, or status filter.' : 'Choose a reference to see its status.'}</p>
             </div>
           )}
         </div>

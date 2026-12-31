@@ -1,5 +1,6 @@
 import { corsHeaders, handleCors } from '../_shared/cors.ts'
 import { requireActor, errorResponse, validEvidencePath } from '../_shared/supabase.ts'
+import { resolveReportCategory } from '../_shared/reportCategory.ts'
 
 Deno.serve(async (req) => {
   const corsRes = handleCors(req)
@@ -11,6 +12,8 @@ Deno.serve(async (req) => {
     if (!data.title || data.title.trim().length < 5) throw new Error('Title must be at least 5 characters')
     if (!data.description || data.description.trim().length < 10) throw new Error('Description must be at least 10 characters')
     if (!data.road || !data.road.trim()) throw new Error('Road name is required')
+    const category = resolveReportCategory(data.category)
+    if (!category) throw new Error('Select a valid report category')
     if (data.evidenceUrl && !(
       typeof data.evidenceUrl === 'string' && (
         validEvidencePath(data.evidenceUrl, user.id, ['grievances'])
@@ -30,7 +33,7 @@ Deno.serve(async (req) => {
       project_id: data.projectId || null,
       latitude: lat,
       longitude: lng,
-      category: ({ stalled_work: 'delay', safety_hazard: 'safety', road_damage: 'quality', quality_concern: 'quality', traffic_disruption: 'traffic', noise_complaint: 'noise', water_disruption: 'other', environmental: 'other' } as Record<string, string>)[data.category] || data.category || 'other',
+      category,
       title: data.title.trim(),
       description: data.description.trim(),
       road_name: data.road.trim(),
